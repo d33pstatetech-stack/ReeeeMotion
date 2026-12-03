@@ -78,7 +78,7 @@ export const ExportPanel: React.FC = () => {
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-2">
       {lastUrl ? (
         <Tooltip content="Open the most recently exported MP4 in a new tab.">
           <a
@@ -113,7 +113,7 @@ export const ExportPanel: React.FC = () => {
         <Tooltip content="Render the timeline to an MP4 using @remotion/renderer on the server, then download.">
           <button
             onClick={onExport}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-smooth hover:bg-indigo-400"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-smooth hover:bg-indigo-400"
           >
             <Download className="h-4 w-4" /> Export MP4
           </button>

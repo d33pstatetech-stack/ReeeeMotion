@@ -495,6 +495,7 @@
       <li class="group-head">Save & ship</li>
       <li><a href="#shortcuts">Keyboard shortcuts</a></li>
       <li><a href="#save-share-load">Save, share & load projects</a></li>
+      <li><a href="#settings">Settings, cloud storage & AI agents</a></li>
       <li><a href="#exporting">Exporting to MP4</a></li>
       <li><a href="#tips">Tips & tricks</a></li>
 
@@ -1151,11 +1152,101 @@
 </section>
 
 <!-- ============================================================
-     13. GLOSSARY (last section)
+     13. SETTINGS, STORAGE & AI AGENTS
+     ============================================================ -->
+<section id="settings">
+  <h2>
+    <span class="num">Section 13</span>
+    Settings, cloud storage &amp; AI agents
+    <a class="anchor" href="#settings" aria-label="Anchor link to settings">#</a>
+  </h2>
+  <p class="lede">
+    The gear button at the right of the toolbar opens Settings. It has four
+    tabs, and everything in it is optional — the editor works fine with the
+    defaults.
+  </p>
+
+  <div class="grid-2">
+    <div class="feature">
+      <h4>General</h4>
+      <p><b>Show tooltips</b> turns every hover hint on or off. <b>Reduce
+      motion</b> disables animations (your operating-system setting is always
+      respected too). <b>Replay welcome card</b> brings back the first-run
+      guide on the next reload.</p>
+    </div>
+    <div class="feature">
+      <h4>Cloud storage</h4>
+      <p>Choose where uploaded media is stored: <b>this machine</b> (default),
+      an <b>S3-compatible bucket</b> (AWS S3, Cloudflare R2, MinIO, Backblaze
+      B2), or a <b>custom HTTP gateway</b>. Press <b>Test connection</b> to
+      write and delete a tiny probe file before you save.</p>
+    </div>
+    <div class="feature">
+      <h4>AI agent</h4>
+      <p>Lets a local AI agent read and edit your timeline over HTTP. Turn on
+      <b>Allow agents to connect</b>, copy the token, and give it to your agent.
+      <b>Allow destructive commands</b> is a separate switch for anything that
+      deletes or replaces work.</p>
+    </div>
+    <div class="feature">
+      <h4>About &amp; docs</h4>
+      <p>Version info, the exact settings-file path, and links to this guide,
+      the agent command manifest and the developer documentation.</p>
+    </div>
+  </div>
+
+  <h3>What is saved where</h3>
+  <ul>
+    <li><b>In your browser:</b> the timeline, playback speed, tooltip and
+    reduced-motion preferences, and the last five project names.</li>
+    <li><b>On the server:</b> cloud-storage credentials and the agent token, in
+    <code class="snippet">server/.data/settings.json</code> (readable only by
+    your user account, never sent back to the browser).</li>
+    <li><b>In your media backend:</b> the uploaded videos, images and audio.
+    Exported MP4s always land in <code class="snippet">server/renders/</code>
+    because the renderer needs a local file.</li>
+  </ul>
+
+  <div class="warning">
+    <span class="lbl">Heads-up</span>
+    <p>If you point the editor at a bucket, the browser still has to be able to
+    <i>read</i> the files. Set <b>Public base URL</b> to a CDN or public bucket
+    URL (or add a CORS <code>GET</code> rule for the editor's origin), otherwise
+    clips upload fine but show as broken in the preview.</p>
+  </div>
+
+  <h3>Driving the editor from an AI agent</h3>
+  <p>Once the bridge is on and saved, an agent can send commands such as
+  <code class="snippet">state.get</code>,
+  <code class="snippet">clip.add</code>,
+  <code class="snippet">text.add</code>,
+  <code class="snippet">playback.seek</code> and
+  <code class="snippet">export.start</code>:</p>
+<pre class="diagram">curl -s http://127.0.0.1:3001/api/agent/commands \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"text.add","params":{"text":"Hello from my agent"}}'</pre>
+  <p>Every agent edit goes through the same undo history as your own edits, so
+  <b>Ctrl+Z</b> still works. The full command list is at
+  <code class="snippet">/api/agent/manifest</code>; the human-readable reference
+  is <code class="snippet">docs/AGENT_API.md</code> in the project folder.</p>
+
+  <div class="card">
+    <h3>If Settings does not load</h3>
+    <p>The dialog talks to the local server. Make sure the server is running
+    (<code class="snippet">cd server &amp;&amp; npm run dev</code>) and check
+    <code class="snippet">http://127.0.0.1:3001/api/health</code>. An upload
+    error that mentions “Storage upload failed” means the backend rejected the
+    write — re-run <b>Test connection</b> to see the provider's message.</p>
+  </div>
+</section>
+
+<!-- ============================================================
+     14. GLOSSARY (last section)
      ============================================================ -->
 <section id="glossary">
   <h2>
-    <span class="num">Section 13</span>
+    <span class="num">Section 14</span>
     Glossary
     <a class="anchor" href="#glossary" aria-label="Anchor link to glossary">#</a>
   </h2>

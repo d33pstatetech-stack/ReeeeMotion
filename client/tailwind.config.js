@@ -47,12 +47,16 @@ export default {
           text: "#06b6d4",
         },
       },
+      // NOTE: these keys must NOT be `lane-video` / `lane-audio` / `lane-text`.
+      // Those already exist as *colors* under `colors.lane`, so Tailwind would
+      // emit a `bg-lane-video` background-COLOR utility that wins over the
+      // gradient and paints the whole lane a saturated solid colour.
       backgroundImage: {
-        "lane-video":
+        "lane-grad-video":
           "linear-gradient(180deg, rgba(99,102,241,0.10) 0%, rgba(99,102,241,0.04) 100%)",
-        "lane-audio":
+        "lane-grad-audio":
           "linear-gradient(180deg, rgba(16,185,129,0.10) 0%, rgba(16,185,129,0.04) 100%)",
-        "lane-text":
+        "lane-grad-text":
           "linear-gradient(180deg, rgba(6,182,212,0.10) 0%, rgba(6,182,212,0.04) 100%)",
       },
       boxShadow: {

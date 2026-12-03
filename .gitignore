@@ -55,6 +55,10 @@ node_modules/.vite/
 Thumbs.db
 
 # ---------- secrets ----------------------------------------------------
+# Server-side settings (storage credentials + agent token) written at runtime
+# by server/src/lib/appSettings.ts. Never commit this.
+.data/
+server/.data/
 .env
 .env.local
 .env.*.local

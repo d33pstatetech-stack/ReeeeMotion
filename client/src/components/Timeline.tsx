@@ -452,6 +452,7 @@ export const Timeline: React.FC = () => {
           <Tooltip content="Zoom out the timeline ruler so more of your video fits on screen.">
             <button
               onClick={() => setZoom((z) => Math.max(20, z - 20))}
+              aria-label="Zoom out timeline"
               className="rounded p-1 text-zinc-300 transition-smooth duration-250 hover:bg-white/10 active:scale-95"
             >
               <ZoomOut className="h-4 w-4" />
@@ -460,6 +461,7 @@ export const Timeline: React.FC = () => {
           <Tooltip content="Zoom in for precise clip placement and trimming.">
             <button
               onClick={() => setZoom((z) => Math.min(400, z + 20))}
+              aria-label="Zoom in timeline"
               className="rounded p-1 text-zinc-300 transition-smooth duration-250 hover:bg-white/10 active:scale-95"
             >
               <ZoomIn className="h-4 w-4" />
@@ -570,7 +572,9 @@ export const Timeline: React.FC = () => {
                   lane="video"
                   onPointerDownBody={(e) => {
                     selectByKind(id, "clip", e);
-                    useTimelineStore.getState().beginInteraction();
+                    // startDrag() arms the interaction itself; calling
+                    // beginInteraction here too pushed two identical undo
+                    // snapshots per drag.
                     startDrag("move", id, e);
                   }}
                   label={
@@ -735,18 +739,20 @@ export const Timeline: React.FC = () => {
               through to the clip onMouseDown as before. The cursor
               is `ew-resize` over the strip to advertise the
               scrub gesture. */}
-          <div
-            data-testid="playhead-grab"
-            aria-hidden
-            onPointerDown={startScrub}
-            style={{
-              left: playSec * pxPerSec - 12,
-              width: 24,
-              height: "100%",
-              touchAction: "none",
-            }}
-            className="absolute top-0 z-50 cursor-ew-resize"
-          />
+          <Tooltip content="Drag to scrub the playhead. Clicking the ruler works too.">
+            <div
+              data-testid="playhead-grab"
+              aria-hidden
+              onPointerDown={startScrub}
+              style={{
+                left: playSec * pxPerSec - 12,
+                width: 24,
+                height: "100%",
+                touchAction: "none",
+              }}
+              className="absolute top-0 z-50 cursor-ew-resize"
+            />
+          </Tooltip>
 
           {/* ---- DROP INDICATOR (spans all 3 lanes) ----------------- */}
           {drop ? (
@@ -802,9 +808,9 @@ const LaneShell: React.FC<{
     text: 40,
   };
   const gradClass: Record<string, string> = {
-    video: "bg-lane-video",
-    audio: "bg-lane-audio",
-    text: "bg-lane-text",
+    video: "bg-lane-grad-video",
+    audio: "bg-lane-grad-audio",
+    text: "bg-lane-grad-text",
   };
   return (
     <div
@@ -828,7 +834,7 @@ const EmptyHint: React.FC<{ lane: "video" | "audio" | "text" }> = ({
     text: "Click + Text above to add a text overlay",
   }[lane];
   return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-zinc-500">
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-zinc-400/80">
       {txt}
     </div>
   );
@@ -903,20 +909,28 @@ const ClipCard: React.FC<ClipCardProps> = ({
       }}
       data-lane={lane}
     >
-      <div
-        onMouseDown={onPointerDownBody}
-        className={
-          "flex h-full cursor-grab flex-col p-1.5 active:cursor-grabbing " +
-          (height > 50 ? "justify-between" : "justify-center")
+      <Tooltip
+        content={
+          lane === "text"
+            ? "Click to select · drag to move. Edit content and style in the Property Inspector."
+            : "Click to select · drag to move · drag the amber edges to trim. Delete key removes it."
         }
       >
-        <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider">
-          {label}
+        <div
+          onMouseDown={onPointerDownBody}
+          className={
+            "flex h-full cursor-grab flex-col p-1.5 active:cursor-grabbing " +
+            (height > 50 ? "justify-between" : "justify-center")
+          }
+        >
+          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider">
+            {label}
+          </div>
+          {height > 50 && trimLabel ? (
+            <div className="font-mono text-[11px] text-zinc-300">{trimLabel}</div>
+          ) : null}
         </div>
-        {height > 50 && trimLabel ? (
-          <div className="font-mono text-[11px] text-zinc-300">{trimLabel}</div>
-        ) : null}
-      </div>
+      </Tooltip>
 
       {onTrimLeft ? (
         <Tooltip content="Drag to trim the START of this clip (in-point).">
@@ -938,7 +952,8 @@ const ClipCard: React.FC<ClipCardProps> = ({
       <Tooltip content="Delete this clip from the timeline (Delete key).">
         <button
           onClick={onDelete}
-          className="absolute right-1.5 top-1.5 z-20 rounded bg-black/50 p-1 text-rose-300 opacity-0 transition-smooth duration-250 group-hover:opacity-100 hover:bg-rose-500/40 hover:text-white"
+          aria-label="Delete clip"
+          className="absolute right-1.5 top-1.5 z-20 rounded bg-black/50 p-1 text-rose-300 opacity-0 transition-smooth duration-250 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-rose-500/40 hover:text-white"
         >
           <Trash2 className="h-3 w-3" />
         </button>

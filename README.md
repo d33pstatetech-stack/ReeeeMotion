@@ -22,8 +22,12 @@ ReeeeMotion/
 ├── Dockerfile.server    Multi-stage build → runtime with compositions/ + Chromium baked in
 ├── Dockerfile.client    Multi-stage build → nginx:alpine serving Vite SPA
 ├── client/public/user-guide.html  Single-page user guide (Quickstart + Glossary) — served at /user-guide.html
+├── docs/           Settings, storage backends, AI-agent API and the code review
 └── .github/workflows/verify.yml  CI: runs `npm run verify` on every push + PR
 ```
+
+Runtime state (never committed): `server/uploads/`, `server/renders/` and
+`server/.data/settings.json` (cloud-storage credentials + agent token).
 
 ## Quick start (one-time setup)
 
@@ -191,7 +195,9 @@ How it works:
   `server` service on the compose network so the SPA never exposes
   `:3001` externally.
 - **`docker-compose.yml`** — two services (`server`, `client`), named volumes
-  for `uploads/` + `renders/` so MP4s and media persist between restarts.
+  for `uploads/` + `renders/` so MP4s and media persist between restarts, and
+  one for `server/.data/` so cloud-storage credentials and the agent token
+  survive `docker compose up` cycles.
 
 > **Dev mode:** if you want to iterate on code without rebuilding images,
 > run `npm run dev` per terminal as in the Quick Start section above — the
@@ -225,6 +231,43 @@ How it works:
    Housekeeping: files in `server/renders/` are TTL-swept after 24 h and
    `server/uploads/` after 7 days (tune or disable with
    `RENDER_TTL_HOURS` / `UPLOAD_TTL_HOURS`; `0` disables a bucket).
+
+## Settings, cloud storage & AI agents
+
+Click the **gear** at the right of the toolbar.
+
+- **General** — tooltips on/off, reduced motion, replay the welcome card.
+- **Cloud storage** — keep media on this machine (default) or send uploads to
+  an **S3-compatible bucket** (AWS S3, Cloudflare R2, MinIO, Backblaze B2) or a
+  **custom HTTP gateway**. Includes a *Test connection* button that performs a
+  real write + delete. Credentials are stored server-side in
+  `server/.data/settings.json` (mode 0600) and are never sent back to the
+  browser. See **[docs/STORAGE.md](docs/STORAGE.md)**.
+- **AI agent** — let a local agent drive the editor over HTTP. The editor opens
+  a Server-Sent Events stream; the agent `POST`s commands with a bearer token
+  and gets results back. 20 commands cover reading state, adding/updating clips,
+  text and audio, playback, undo/redo and starting an export. Destructive
+  commands are opt-in. See **[docs/AGENT_API.md](docs/AGENT_API.md)**.
+- **About & docs** — version info, the settings-file path and documentation
+  links.
+
+```bash
+# enable it, then hand this to your agent (also copyable from the Settings UI)
+curl -s http://127.0.0.1:3001/api/agent/commands \
+  -H "Authorization: Bearer $AGENT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"state.get"}'
+
+# verify the bridge without a browser (server running, agent enabled)
+cd server && AGENT_TOKEN=<token> node scripts/agent-smoke.mjs
+
+# verify the S3 SigV4 signer against AWS's published reference signature
+cd server && npx tsx scripts/verify-sigv4.ts
+```
+
+All of it is documented in **[docs/](docs/README.md)** — settings, storage
+providers, the full agent command reference, and the code review that produced
+this release.
 
 ## User guide
 

@@ -4,6 +4,11 @@ import path from "node:path";
 
 // The compositions project is a sibling folder. We expose it as `compositions`
 // so that imports in the editor look the same as in the renderer.
+// The Express API origin the dev server proxies /api, /uploads and /renders to.
+// Overridable so the UI can run on any port (e.g. a preview environment where
+// the API lives on 3002) without editing this file.
+const API_TARGET = process.env.VITE_API_PROXY_TARGET ?? "http://localhost:3001";
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -62,17 +67,17 @@ export default defineConfig({
     // the server via VITE_API_BASE for upload/render calls.)
     proxy: {
       "/api": {
-        target: "http://localhost:3001",
+        target: API_TARGET,
         changeOrigin: true,
       },
       "/uploads": {
-        target: "http://localhost:3001",
+        target: API_TARGET,
         changeOrigin: true,
         // Hot-media should be cache-busted.
         headers: { "Cache-Control": "no-cache" },
       },
       "/renders": {
-        target: "http://localhost:3001",
+        target: API_TARGET,
         changeOrigin: true,
       },
     },

@@ -7,6 +7,9 @@
 // absolute API origin instead (the value is inlined by Vite).
 const BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
+/** Absolute API origin ("" means same-origin; Vite/nginx proxy /api). */
+export const API_BASE = BASE;
+
 export interface UploadAsset {
   id: string;
   name: string;

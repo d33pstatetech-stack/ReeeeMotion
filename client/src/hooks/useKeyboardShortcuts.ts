@@ -11,6 +11,16 @@ function isTextEditableEl(target: EventTarget | null) {
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if (target.isContentEditable) return true;
+  // ARIA switches / checkboxes / radios activate on Space themselves; if our
+  // global handler also toggled playback, one Space press would do two
+  // things at once.
+  if (
+    target.closest(
+      '[role="switch"], [role="checkbox"], [role="radio"], [role="slider"]',
+    )
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -23,6 +33,11 @@ function isInsideOpenDialog(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   if (target.closest('[role="dialog"][data-state="open"]')) return true;
   if (target.closest('[role="alertdialog"][data-state="open"]')) return true;
+  // Modals are native <dialog> elements (see Modal.tsx). While one is open,
+  // Space/arrows/Delete belong to the dialog, not to the timeline.
+  if (typeof document !== "undefined" && document.querySelector("dialog[open]")) {
+    return true;
+  }
   return false;
 }
 

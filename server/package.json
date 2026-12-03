@@ -9,6 +9,8 @@
     "start": "node dist/server/src/index.js",
     "typecheck": "tsc --noEmit",
     "ensure-browser": "node scripts/ensure-browser.mjs",
+    "verify:sigv4": "tsx scripts/verify-sigv4.ts",
+    "smoke:agent": "node scripts/agent-smoke.mjs",
     "postinstall": "node scripts/ensure-browser.mjs || exit 0"
   },
   "dependencies": {

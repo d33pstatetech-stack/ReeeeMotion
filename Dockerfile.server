@@ -45,6 +45,6 @@ EXPOSE 3001
 
 # uploads/ and renders/ are bind-mounted from the host in docker-compose.yml
 # for dev. In production, mount a persistent volume here.
-RUN mkdir -p /app/server/uploads /app/server/renders
+RUN mkdir -p /app/server/uploads /app/server/renders /app/server/.data
 
 CMD ["node", "dist/server/src/index.js"]

@@ -412,24 +412,27 @@ const TextClipForm: React.FC<TextClipFormProps> = ({ clip }) => {
         </Tooltip>
 
         <div className="grid grid-cols-1 gap-2">
-          <div>
-            <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-              Font family
+          <Tooltip content="Typeface used for this overlay. System-safe fonts only, so exports look the same on every machine.">
+            <div>
+              <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
+                Font family
+              </div>
+              <select
+                value={clip.fontFamily}
+                onChange={(e) => {
+                  setTextStyle(clip.id, { fontFamily: e.target.value });
+                }}
+                aria-label="Font family"
+                className="w-full rounded-md border border-white/10 bg-ink-800 px-2 py-1 text-xs text-zinc-100"
+              >
+                {fontOptions.map((f) => (
+                  <option key={f} value={f} className="bg-ink-800">
+                    {f.split(",")[0]}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={clip.fontFamily}
-              onChange={(e) => {
-                setTextStyle(clip.id, { fontFamily: e.target.value });
-              }}
-              className="w-full rounded-md border border-white/10 bg-ink-800 px-2 py-1 text-xs text-zinc-100"
-            >
-              {fontOptions.map((f) => (
-                <option key={f} value={f} className="bg-ink-800">
-                  {f.split(",")[0]}
-                </option>
-              ))}
-            </select>
-          </div>
+          </Tooltip>
 
           <Slider
             label="Font size"
@@ -460,6 +463,7 @@ const TextClipForm: React.FC<TextClipFormProps> = ({ clip }) => {
               {COLOR_PRESETS.map((c) => (
                 <Tooltip key={c} content={`Set color to ${c}`}>
                   <button
+                    aria-label={`Text color ${c}`}
                     aria-pressed={clip.color === c}
                     onClick={() => setTextStyle(clip.id, { color: c })}
                     style={{ background: c }}
@@ -468,12 +472,15 @@ const TextClipForm: React.FC<TextClipFormProps> = ({ clip }) => {
                 </Tooltip>
               ))}
             </div>
-            <input
-              type="text"
-              value={clip.color}
-              onChange={(e) => setTextStyle(clip.id, { color: e.target.value })}
-              className="mt-1 w-full rounded-md border border-white/10 bg-ink-800 px-2 py-1 font-mono text-xs text-zinc-100 focus:border-indigo-400 focus:outline-none"
-            />
+            <Tooltip content="Any CSS color value: hex (#ffcc00), rgb(), hsl() or a named color.">
+              <input
+                type="text"
+                aria-label="Text color"
+                value={clip.color}
+                onChange={(e) => setTextStyle(clip.id, { color: e.target.value })}
+                className="mt-1 w-full rounded-md border border-white/10 bg-ink-800 px-2 py-1 font-mono text-xs text-zinc-100 focus:border-indigo-400 focus:outline-none"
+              />
+            </Tooltip>
           </div>
 
           <Slider
@@ -682,13 +689,16 @@ const BackgroundSection: React.FC = () => {
       <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-300">
         <Layers className="h-3.5 w-3.5" /> Canvas
       </div>
-      <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
-        Background colour
-      </div>
+              <Tooltip content="Canvas color behind every clip. Also used as the letterbox color in the exported MP4.">
+          <div className="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
+            Background colour
+          </div>
+        </Tooltip>
       <div className="grid grid-cols-6 gap-1.5">
         {["#000000", "#0b0d12", "#1e293b", "#7c2d12", "#831843", "#fafafa"].map((c) => (
           <Tooltip key={c} content={`Set background to ${c}`}>
             <button
+              aria-label={`Background color ${c}`}
               aria-pressed={timeline.backgroundColor === c}
               onClick={() => setBackgroundColor(c)}
               style={{ background: c }}

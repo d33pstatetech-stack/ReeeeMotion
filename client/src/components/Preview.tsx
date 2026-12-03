@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player, type PlayerRef } from "@remotion/player";
 import { Play, Pause, SkipBack, Repeat, Maximize2 } from "lucide-react";
 import { Tooltip } from "./Tooltip";
 import { useTimelineStore } from "../store/timelineStore";
 import { formatTimecode } from "../lib/utils";
 import { MainComposition } from "compositions/compositions/MainComposition";
-import { timelineEndFrames } from "compositions/types";
+import { timelineEndSeconds } from "compositions/types";
 import type { TimelineState } from "compositions/types";
 
 export const Preview: React.FC = () => {
@@ -24,14 +24,31 @@ export const Preview: React.FC = () => {
   const scrubEpoch = useTimelineStore((s) => s._scrubEpoch);
 
   const playerRef = useRef<PlayerRef>(null);
+  const [loop, setLoop] = useState(false);
 
-  const totalSeconds = Math.max(
-    1,
-    ...timeline.clips.map((c) => c.start + (c.trim.to - c.trim.from)),
-    ...timeline.audioClips.map((c) => c.start + (c.trim.to - c.trim.from)),
-    ...timeline.textClips.map((c) => c.start + c.duration),
-  );
+  // Shared duration math (never a spread — timelines can hold thousands of
+  // clips and `Math.max(...clips)` would blow the argument limit).
+  const totalSeconds = Math.max(1, timelineEndSeconds(timeline));
   const durationInFrames = Math.round(totalSeconds * timeline.fps);
+
+  // The frameupdate listener is registered once; these refs keep it reading
+  // current values without re-subscribing on every timeline edit.
+  const loopRef = useRef(loop);
+  const durationRef = useRef(durationInFrames);
+  useEffect(() => {
+    loopRef.current = loop;
+  }, [loop]);
+  useEffect(() => {
+    durationRef.current = durationInFrames;
+  }, [durationInFrames]);
+
+  /** Seek both the player AND the store so the timecode chip stays truthful. */
+  const seekToSeconds = useCallback((seconds: number) => {
+    const state = useTimelineStore.getState();
+    state.beginScrub();
+    state.scrubTo(Math.round(seconds * state.timeline.fps));
+    state.endScrub();
+  }, []);
 
   const inputProps = useMemo(() => ({ timeline }), [timeline]);
 
@@ -46,13 +63,17 @@ export const Preview: React.FC = () => {
     if (!isPlaying && p.isPlaying()) p.pause();
   }, [isPlaying]);
 
-  // When the selected clip changes, jump the playhead to its first frame.
+  // When the SELECTION changes, jump the playhead to that clip's first frame.
+  // Deliberately keyed on the id alone: depending on `timeline.clips` made
+  // every property slider drag yank the playhead back to the clip start.
+  // Both the player and the store are moved so the timecode chip agrees.
   useEffect(() => {
-    const p = playerRef.current;
-    if (!p || !selectedClipId) return;
-    const c = timeline.clips.find((cv) => cv.id === selectedClipId);
-    if (c) p.seekTo(Math.round(c.start * timeline.fps));
-  }, [selectedClipId, timeline.clips, timeline.fps]);
+    if (!selectedClipId) return;
+    const clip = useTimelineStore
+      .getState()
+      .timeline.clips.find((c) => c.id === selectedClipId);
+    if (clip) seekToSeconds(clip.start);
+  }, [selectedClipId, seekToSeconds]);
 
   // Mirror scrub-driven frame writes back into the player.
   // @remotion/player v4 only fires `frameupdate` while actually
@@ -98,8 +119,18 @@ export const Preview: React.FC = () => {
     if (!p) return;
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ frame: number }>).detail;
-      if (detail && typeof detail.frame === "number") {
-        setCurrentFrame(detail.frame);
+      if (!detail || typeof detail.frame !== "number") return;
+      setCurrentFrame(detail.frame);
+      // End of timeline: loop back, or stop and reflect the real player state
+      // in the store (previously the play button kept showing "pause" after
+      // playback ran off the end).
+      if (detail.frame >= durationRef.current - 1) {
+        if (loopRef.current) {
+          playerRef.current?.seekTo(0);
+          useTimelineStore.getState().setCurrentFrame(0);
+        } else {
+          setIsPlaying(false);
+        }
       }
     };
     // @remotion/player's PlayerRef addEventListener accepts a CallbackListener
@@ -109,24 +140,25 @@ export const Preview: React.FC = () => {
     return () => {
       p.removeEventListener?.("frameupdate", handler as unknown as (e: unknown) => void);
     };
-  }, [setCurrentFrame]);
+  }, [setCurrentFrame, setIsPlaying]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-xl bg-ink-800 ring-1 ring-white/5">
-      <div className="flex items-center justify-between border-b border-white/5 px-3 py-2">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Maximize2 className="h-4 w-4 text-indigo-300" /> Live Preview
-          <span className="font-mono text-xs text-zinc-400">
+      <div className="flex items-center justify-between gap-2 border-b border-white/5 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <Maximize2 className="h-4 w-4 shrink-0 text-indigo-300" />
+          <span className="whitespace-nowrap">Live Preview</span>
+          <span className="hidden whitespace-nowrap font-mono text-xs text-zinc-400 sm:inline">
             {timeline.width}×{timeline.height} • {timeline.fps} fps
           </span>
-          <span className="font-mono text-[10px] text-zinc-500">
+          <span className="hidden whitespace-nowrap font-mono text-[10px] text-zinc-500 lg:inline">
             ({timeline.clips.length} video • {timeline.audioClips.length} audio • {timeline.textClips.length} text)
           </span>
         </div>
         <Tooltip content={`Current playhead position HH:MM:SS:FF at ${timeline.fps} fps.`}>
           <div
             aria-label="Current timecode"
-            className="rounded-md bg-ink-700/70 px-2.5 py-1 font-mono text-xs tabular-nums text-cyan-200 ring-1 ring-cyan-400/20 shadow-inner-border"
+            className="shrink-0 rounded-md bg-ink-700/70 px-2.5 py-1 font-mono text-xs tabular-nums text-cyan-200 ring-1 ring-cyan-400/20 shadow-inner-border"
           >
             {formatTimecode(currentFrame / timeline.fps, timeline.fps)}
           </div>
@@ -171,15 +203,26 @@ export const Preview: React.FC = () => {
       <div className="flex items-center justify-center gap-2 border-t border-white/5 bg-ink-700/60 py-2">
         <Tooltip content="Jump back to the start of the timeline.">
           <button
-            onClick={() => playerRef.current?.seekTo(0)}
+            onClick={() => {
+              playerRef.current?.seekTo(0);
+              seekToSeconds(0);
+            }}
+            aria-label="Jump to start"
             className="rounded-md p-2 text-zinc-200 transition-smooth hover:bg-white/10"
           >
             <SkipBack className="h-4 w-4" />
           </button>
         </Tooltip>
-        <Tooltip content={isPlaying ? "Pause the preview" : "Play the preview"}>
+        <Tooltip
+          content={
+            isPlaying
+              ? "Pause the preview (Space)."
+              : "Play the preview (Space)."
+          }
+        >
           <button
             onClick={() => setIsPlaying(!isPlaying)}
+            aria-label={isPlaying ? "Pause preview" : "Play preview"}
             className="rounded-md bg-indigo-500 p-2 text-white transition-smooth hover:bg-indigo-400"
           >
             {isPlaying ? (
@@ -221,13 +264,23 @@ export const Preview: React.FC = () => {
             })}
           </div>
         </Tooltip>
-        <Tooltip content="Preview loops back to the start when reaching the end.">
+        <Tooltip
+          content={
+            loop
+              ? "Looping is on: playback restarts automatically at the end. Click to turn it off."
+              : "Loop playback: restart automatically when the preview reaches the end."
+          }
+        >
           <button
-            onClick={() => {
-              playerRef.current?.seekTo(0);
-              setIsPlaying(true);
-            }}
-            className="rounded-md p-2 text-zinc-200 transition-smooth hover:bg-white/10"
+            onClick={() => setLoop((v) => !v)}
+            aria-pressed={loop}
+            aria-label="Toggle loop playback"
+            className={
+              "rounded-md p-2 transition-smooth " +
+              (loop
+                ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
+                : "text-zinc-200 hover:bg-white/10")
+            }
           >
             <Repeat className="h-4 w-4" />
           </button>

@@ -84,6 +84,8 @@ function resetStore() {
     past: [],
     future: [],
     _lastHistoryAt: 0,
+    _interactionDepth: 0,
+    _interactionSnapshot: null,
   });
   localStorage.clear();
 }
@@ -470,6 +472,61 @@ describe("appendClip places clips after the latest END (not array order)", () =>
     s.appendClip(makeVideoClip("v3", 0, 3));
     const v3 = useTimelineStore.getState().timeline.clips.find((c) => c.id === "v3");
     expect(v3?.start).toBe(25);
+  });
+});
+
+describe("interaction-aware history (drag gestures)", () => {
+  it("folds a whole drag into a single undo step", () => {
+    const s = useTimelineStore.getState();
+    s.appendClip(makeVideoClip("v1", 0, 5));
+    const before = useTimelineStore.getState().past.length;
+
+    s.beginInteraction();
+    s.setStart("v1", 1);
+    s.setStart("v1", 2);
+    s.setStart("v1", 3);
+    s.endInteraction();
+
+    expect(useTimelineStore.getState().past.length).toBe(before + 1);
+    useTimelineStore.getState().undo();
+    expect(useTimelineStore.getState().timeline.clips[0].start).toBe(0);
+  });
+
+  it("a select-only click (no mutation) leaves no undo entry", () => {
+    const s = useTimelineStore.getState();
+    s.appendClip(makeVideoClip("v1", 0, 5));
+    const before = useTimelineStore.getState().past.length;
+    s.beginInteraction();
+    s.endInteraction();
+    expect(useTimelineStore.getState().past.length).toBe(before);
+  });
+
+  it("nested begin/end pairs do not duplicate the snapshot", () => {
+    const s = useTimelineStore.getState();
+    s.appendClip(makeVideoClip("v1", 0, 5));
+    const before = useTimelineStore.getState().past.length;
+    s.beginInteraction();
+    s.beginInteraction();
+    s.setOpacity("v1", 0.5);
+    s.endInteraction();
+    s.endInteraction();
+    expect(useTimelineStore.getState().past.length).toBe(before + 1);
+    useTimelineStore.getState().undo();
+    expect(useTimelineStore.getState().timeline.clips[0].opacity).toBe(1);
+  });
+
+  it("updateTimelineSettings clamps fps and canvas size", () => {
+    useTimelineStore.getState().updateTimelineSettings({
+      fps: 999,
+      width: 2,
+      height: 100000,
+      backgroundColor: "#123456",
+    });
+    const t = useTimelineStore.getState().timeline;
+    expect(t.fps).toBe(120);
+    expect(t.width).toBe(16);
+    expect(t.height).toBe(4320);
+    expect(t.backgroundColor).toBe("#123456");
   });
 });
 

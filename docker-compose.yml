@@ -30,6 +30,10 @@ services:
       # Persist uploaded media and rendered MP4s between container restarts.
       - server_uploads:/app/server/uploads
       - server_renders:/app/server/renders
+      # Cloud-storage credentials + the AI-agent token (Settings → gear).
+      # Without this volume every `docker compose up` recreates the settings
+      # file and rotates the agent token.
+      - server_settings:/app/server/.data
     ports:
       - "3001:3001"
     # Healthcheck is the lightweight Express `GET /api/health` route that
@@ -63,3 +67,4 @@ services:
 volumes:
   server_uploads:
   server_renders:
+  server_settings:

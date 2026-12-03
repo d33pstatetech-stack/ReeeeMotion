@@ -4,9 +4,12 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { nanoid } from "nanoid";
+import type { StorageBackend } from "../lib/storage";
 
 /** Hard cap shared by the multer field limit and the error message. */
 const MAX_FILES_PER_REQUEST = 20;
+/** Per-file cap, mirrored in the client's upload hint. */
+const MAX_FILE_BYTES = 1024 * 1024 * 500;
 
 const ACCEPTED_MIME = new Set([
   "video/mp4",
@@ -82,7 +85,19 @@ function detectKind(mimetype: string, originalName: string): "video" | "image" |
   return "video";
 }
 
-export function uploadRouter(uploadDir: string) {
+/**
+ * Uploads are received onto local disk first (multer's disk storage keeps
+ * memory flat for 500 MB files), then handed to the configured storage
+ * backend. For the `local` driver that is already the final destination, so
+ * the staged file is kept; for cloud drivers it is deleted after a
+ * successful upload.
+ */
+export function uploadRouter(options: {
+  uploadDir: string;
+  getBackend: () => StorageBackend;
+}) {
+  const { uploadDir, getBackend } = options;
+
   const storage = multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadDir),
     filename: (_req, file, cb) => {
@@ -94,7 +109,7 @@ export function uploadRouter(uploadDir: string) {
 
   const upload = multer({
     storage,
-    limits: { fileSize: 1024 * 1024 * 500 }, // 500 MB per file
+    limits: { fileSize: MAX_FILE_BYTES },
     fileFilter: (_req, file, cb) => {
       if (ACCEPTED_MIME.has(file.mimetype)) cb(null, true);
       else cb(new Error(`Unsupported media type: ${file.mimetype}`));
@@ -103,26 +118,44 @@ export function uploadRouter(uploadDir: string) {
 
   const router = Router();
 
-  // Single-file upload endpoint. The client posts FormData('files', blob).
-  // Multer errors (too many files, oversized payload, bad mime) are caught
-  // by the error middleware below and surfaced as clean 400 JSON responses
-  // instead of an HTML stack trace.
-  router.post("/", upload.array("files", MAX_FILES_PER_REQUEST), (req, res) => {
+  // POST /api/upload  (multipart field name: "files")
+  router.post("/", upload.array("files", MAX_FILES_PER_REQUEST), async (req, res) => {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-    const host = process.env.PUBLIC_HOST ?? `http://localhost:${process.env.PORT ?? 3001}`;
-    const payload = files.map((file) => {
-      const kind = detectKind(file.mimetype, file.originalname);
-      return {
-        id: path.parse(file.filename).name,
-        name: file.originalname,
-        filename: file.filename,
-        url: `${host}/uploads/${file.filename}`,
-        mime: file.mimetype,
-        kind,
-        size: file.size,
-      };
-    });
-    res.json({ assets: payload });
+    const backend = getBackend();
+    const discard = (file: Express.Multer.File) => {
+      try {
+        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+      } catch {
+        /* best effort */
+      }
+    };
+
+    try {
+      const payload = [];
+      for (const file of files) {
+        const kind = detectKind(file.mimetype, file.originalname);
+        const stored = await backend.put(file.path, file.filename, file.mimetype);
+        if (backend.driver !== "local") discard(file);
+        payload.push({
+          id: path.parse(file.filename).name,
+          name: file.originalname,
+          filename: file.filename,
+          url: stored.url,
+          mime: file.mimetype,
+          kind,
+          size: file.size,
+        });
+      }
+      return res.json({ assets: payload, driver: backend.driver });
+    } catch (err) {
+      for (const file of files) discard(file);
+      // eslint-disable-next-line no-console
+      console.error("[upload] storage backend failed", err);
+      const message = String((err as Error)?.message ?? err);
+      return res.status(502).json({
+        error: `Storage upload failed: ${message}. Check Settings → Cloud storage.`,
+      });
+    }
   });
 
   // Translate multer's rejection codes into explicit, user-facing messages.
@@ -145,13 +178,23 @@ export function uploadRouter(uploadDir: string) {
     return res.status(400).json({ error: message });
   });
 
-  // DELETE /api/upload/:filename -> remove a previously uploaded media file.
-  router.delete("/:filename", (req, res) => {
+  // DELETE /api/upload/:filename -> remove a previously uploaded media file
+  // from whichever backend currently holds it.
+  router.delete("/:filename", async (req, res) => {
     const safe = path.basename(req.params.filename);
-    const full = path.join(uploadDir, safe);
-    if (!fs.existsSync(full)) return res.status(404).json({ error: "not found" });
-    fs.unlinkSync(full);
-    res.json({ ok: true });
+    if (!safe || safe === "." || safe === "..") {
+      return res.status(400).json({ error: "invalid filename" });
+    }
+    try {
+      await getBackend().remove(safe);
+      return res.json({ ok: true });
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error("[upload] delete failed", err);
+      return res
+        .status(502)
+        .json({ error: String((err as Error)?.message ?? err) });
+    }
   });
 
   return router;

@@ -5,6 +5,10 @@ import path from "path";
 import fs from "fs";
 import { uploadRouter } from "./routes/upload";
 import { renderRouter } from "./routes/render";
+import { settingsRouter } from "./routes/settings";
+import { agentRouter } from "./routes/agent";
+import { createSettingsStore } from "./lib/appSettings";
+import { createStorageBackend } from "./lib/storage";
 
 const PORT = Number(process.env.PORT ?? 3001);
 // Bind host: 127.0.0.1 by default for predictable Windows / git-bash
@@ -19,6 +23,21 @@ const RENDER_DIR = path.resolve(
   process.env.RENDER_DIR ?? "renders",
 );
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? "http://localhost:5173";
+const PUBLIC_HOST =
+  process.env.PUBLIC_HOST ?? `http://localhost:${process.env.PORT ?? 3001}`;
+const SETTINGS_FILE = path.resolve(
+  process.cwd(),
+  process.env.SETTINGS_FILE ?? ".data/settings.json",
+);
+
+// Storage + agent settings live on this machine, never in the browser.
+const settingsStore = createSettingsStore(SETTINGS_FILE);
+const getStorageBackend = () =>
+  createStorageBackend({
+    settings: settingsStore.get().storage,
+    uploadDir: UPLOAD_DIR,
+    publicHost: PUBLIC_HOST,
+  });
 
 // Make sure the disk folders exist before serving them.
 for (const dir of [UPLOAD_DIR, RENDER_DIR]) {
@@ -26,6 +45,15 @@ for (const dir of [UPLOAD_DIR, RENDER_DIR]) {
 }
 
 const app = express();
+
+// Baseline hardening for a local app that renders user media: never let a
+// sniffed content-type turn an upload into executable HTML, and never leak
+// the editor URL as a referrer to third-party media hosts.
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 
 app.use(
   cors({
@@ -104,7 +132,22 @@ app.use(
 );
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, uploadDir: UPLOAD_DIR, renderDir: RENDER_DIR });
+  const settings = settingsStore.get();
+  res.json({
+    ok: true,
+    uploadDir: UPLOAD_DIR,
+    renderDir: RENDER_DIR,
+    storage: {
+      driver: settings.storage.driver,
+      describe: getStorageBackend().describe(),
+      errors: settingsStore.errors,
+    },
+    agent: {
+      enabled: settings.agent.enabled,
+      allowDestructive: settings.agent.allowDestructive,
+    },
+    settingsFile: SETTINGS_FILE,
+  });
 });
 
 // ---------- Media TTL sweeper ---------------------------------------------
@@ -154,8 +197,17 @@ const ttlTimer = setInterval(runTtlSweep, 60 * 60 * 1000);
 ttlTimer.unref();
 
 
-app.use("/api/upload", uploadRouter(UPLOAD_DIR));
+app.use("/api/upload", uploadRouter({ uploadDir: UPLOAD_DIR, getBackend: getStorageBackend }));
 app.use("/api/render", renderRouter(RENDER_DIR));
+app.use(
+  "/api/settings",
+  settingsRouter({
+    store: settingsStore,
+    uploadDir: UPLOAD_DIR,
+    publicHost: PUBLIC_HOST,
+  }),
+);
+app.use("/api/agent", agentRouter({ store: settingsStore }));
 
 // Defensive crash handlers -----------------------------------------------
 // @remotion/renderer spawns Chromium worker threads; bundle() can
@@ -221,6 +273,9 @@ app.listen(PORT, HOST, () => {
       ` (curl http://127.0.0.1:${PORT}/api/health to test)\n` +
       `[server] uploads: ${UPLOAD_DIR}\n` +
       `[server] renders: ${RENDER_DIR}\n` +
+      `[server] storage: ${getStorageBackend().describe()}\n` +
+      `[server] settings: ${SETTINGS_FILE}\n` +
+      `[server] agent bridge: ${settingsStore.get().agent.enabled ? "enabled" : "disabled"}\n` +
       `[server] CORS origin: ${CORS_ORIGIN}\n` +
       `[server] timeouts: default=${TIMEOUT_DEFAULT_MS}ms render=${TIMEOUT_RENDER_MS}ms`,
   );

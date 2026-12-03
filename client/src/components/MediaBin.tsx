@@ -39,6 +39,8 @@ export interface AssetItemPayload {
 
 /** Must match the multer per-request cap in server/src/routes/upload.ts. */
 const MAX_FILES_PER_UPLOAD = 20;
+/** Must match the multer per-file cap in server/src/routes/upload.ts. */
+const MAX_FILE_BYTES = 500 * 1024 * 1024;
 
 export const MediaBin: React.FC = () => {
   const assets = useTimelineStore((s) => s.assets);
@@ -57,6 +59,15 @@ export const MediaBin: React.FC = () => {
     const files = Array.from(fileList);
     if (files.length > MAX_FILES_PER_UPLOAD) {
       setError(`Too many files: upload at most ${MAX_FILES_PER_UPLOAD} at a time.`);
+      return;
+    }
+    // Fail fast on the client instead of streaming 500 MB to the server just
+    // to be rejected by multer's size limit.
+    const tooBig = files.find((f) => f.size > MAX_FILE_BYTES);
+    if (tooBig) {
+      setError(
+        `“${tooBig.name}” is ${(tooBig.size / 1024 / 1024).toFixed(0)} MB — the limit is 500 MB per file.`,
+      );
       return;
     }
     setError(null);
@@ -190,46 +201,63 @@ export const MediaBin: React.FC = () => {
           multiple
           accept="video/*,image/*,audio/*"
           hidden
-          onChange={(e) => e.target.files && handleFiles(e.target.files)}
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void handleFiles(e.target.files);
+            }
+            // Reset so picking the SAME file again still fires onChange.
+            e.target.value = "";
+          }}
         />
       </div>
 
       {/* External file drop zone */}
-      <div
-        onDragOver={(e) => {
+      <Tooltip content="Drop files here or click to open the file picker. Video, image and audio files only; 500 MB max per file, 20 files per batch.">
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Upload media files"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
+          onDragOver={(e) => {
           if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault();
             setDragOver(true);
           }
         }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={onExternalDrop}
-        className={
-          "relative m-3 cursor-pointer rounded-lg border-2 border-dashed p-4 text-center text-xs transition-smooth " +
-          (dragOver
-            ? "border-indigo-400 bg-indigo-400/10 text-indigo-200"
-            : "border-white/10 text-zinc-500 hover:border-white/20")
-        }
-        onClick={() => inputRef.current?.click()}
-      >
-        {uploading ? (
-          <div className="flex items-center justify-center gap-2 text-zinc-400">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Uploading…
-          </div>
-        ) : (
-          <>
-            <Upload className="mx-auto mb-1 h-5 w-5" />
-            <div>
-              <strong className="text-zinc-300">Drag &amp; drop</strong> files here,
-              or click to choose.
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onExternalDrop}
+          className={
+            "relative m-3 cursor-pointer rounded-lg border-2 border-dashed p-4 text-center text-xs transition-smooth " +
+            (dragOver
+              ? "border-indigo-400 bg-indigo-400/10 text-indigo-200"
+              : "border-white/10 text-zinc-500 hover:border-white/20")
+          }
+          onClick={() => inputRef.current?.click()}
+        >
+          {uploading ? (
+            <div className="flex items-center justify-center gap-2 text-zinc-400">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Uploading…
             </div>
-            <div className="mt-1 text-[10px] uppercase tracking-widest text-zinc-600">
-              Video · Image · Audio, up to 500 MB each
-            </div>
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              <Upload className="mx-auto mb-1 h-5 w-5" />
+              <div>
+                <strong className="text-zinc-300">Drag &amp; drop</strong> files here,
+                or click to choose.
+              </div>
+              <div className="mt-1 text-[10px] uppercase tracking-widest text-zinc-600">
+                Video · Image · Audio, up to 500 MB each
+              </div>
+            </>
+          )}
+        </div>
+      </Tooltip>
 
       {error ? (
         <div className="mx-3 mb-2 rounded-md bg-rose-500/10 px-2 py-1.5 text-xs text-rose-300">
@@ -296,8 +324,9 @@ export const MediaBin: React.FC = () => {
                     <Plus className="h-3 w-3" /> Add
                   </button>
                 </Tooltip>
-                <Tooltip content="Delete this asset from the server and the Media Bin.">
+                <Tooltip content="Delete this asset from the storage backend and the Media Bin. Clips that use it are removed too (undoable).">
                   <button
+                    aria-label={`Delete ${a.name}`}
                     className="rounded p-1 text-zinc-400 transition-smooth hover:bg-rose-500/20 hover:text-rose-300"
                     onClick={() => onRemove(a)}
                   >

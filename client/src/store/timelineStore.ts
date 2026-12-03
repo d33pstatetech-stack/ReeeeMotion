@@ -83,14 +83,27 @@ interface TimelineStore {
   future: HistorySnapshot[];
   /** Wall-clock timestamp of the last history snapshot (ms). */
   _lastHistoryAt: number;
+  /**
+   * Nesting depth of an explicit pointer interaction (clip drag / trim).
+   * While > 0 the first mutation takes ONE snapshot and every later mutation
+   * in the same gesture is folded into that single undo step — otherwise a
+   * slow drag produced a history entry every 250 ms.
+   */
+  _interactionDepth: number;
+  /** Armed snapshot, pushed lazily on the first mutation of a gesture. */
+  _interactionSnapshot: HistorySnapshot | null;
 
   // ---------- Asset bin ----------
   addAssets: (assets: AssetItem[]) => void;
   removeAsset: (id: string) => void;
 
   // ---------- Video / image clips ----------
-  appendClip: (clip: TimelineClip) => void;
-  appendClipAt: (asset: AssetItem, startSec: number) => string;
+  appendClip: (clip: TimelineClip) => string;
+  appendClipAt: (
+    asset: AssetItem,
+    startSec: number,
+    patch?: Partial<TimelineClip>,
+  ) => string;
   updateClip: (id: string, patch: Partial<TimelineClip>) => void;
   removeClip: (id: string) => void;
   moveClip: (fromIndex: number, toIndex: number) => void;
@@ -109,7 +122,11 @@ interface TimelineStore {
 
   // ---------- Audio clips ----------
   appendAudioClip: (clip: AudioClip) => string;
-  appendAudioClipAt: (asset: AssetItem, startSec: number) => string;
+  appendAudioClipAt: (
+    asset: AssetItem,
+    startSec: number,
+    patch?: Partial<AudioClip>,
+  ) => string;
   updateAudioClip: (id: string, patch: Partial<AudioClip>) => void;
   removeAudioClip: (id: string) => void;
   setAudioVolume: (id: string, volume: number) => void;
@@ -133,6 +150,15 @@ interface TimelineStore {
   // ---------- Shared timeline settings ----------
   setBackgroundColor: (color: string) => void;
   setDimensions: (w: number, h: number) => void;
+  /**
+   * Patch canvas settings in one undo step (also used by the AI agent
+   * bridge, which needs fps in addition to width/height).
+   */
+  updateTimelineSettings: (
+    patch: Partial<
+      Pick<TimelineState, "fps" | "width" | "height" | "backgroundColor">
+    >,
+  ) => void;
 
   // ---------- History ----------
   recordHistory: () => void;
@@ -208,6 +234,21 @@ export const useTimelineStore = create<TimelineStore>()(
     (set, get) => {
       const recordHistory = () => {
         const s = get();
+        // Inside an explicit interaction the snapshot is taken exactly once,
+        // by the FIRST mutation. A click that never moves a clip therefore
+        // leaves no undo entry at all.
+        if (s._interactionDepth > 0) {
+          if (s._interactionSnapshot) {
+            const now = Date.now();
+            set({
+              past: pushPast(s.past, s._interactionSnapshot),
+              future: [],
+              _interactionSnapshot: null,
+              _lastHistoryAt: now,
+            });
+          }
+          return;
+        }
         const now = Date.now();
         if (now - s._lastHistoryAt < HISTORY_DEBOUNCE_MS) return;
         set({
@@ -233,6 +274,8 @@ export const useTimelineStore = create<TimelineStore>()(
         past: [],
         future: [],
         _lastHistoryAt: 0,
+        _interactionDepth: 0,
+        _interactionSnapshot: null,
 
         // ---------- Asset bin ----------
         addAssets: (assets) =>
@@ -245,6 +288,8 @@ export const useTimelineStore = create<TimelineStore>()(
         // one clean Ctrl-Z step, even right after another edit.
         removeAsset: (id) => {
           const s0 = get();
+          // Nothing to remove → no undo entry, no cascade scan.
+          if (!s0.assets.some((a) => a.id === id)) return;
           set({
             past: pushPast(s0.past, { timeline: s0.timeline, assets: s0.assets }),
             future: [],
@@ -275,28 +320,30 @@ export const useTimelineStore = create<TimelineStore>()(
         // ---------- Video / image ----------
         appendClip: (clip) => {
           recordHistory();
-          set((s) => {
-            // Place the new clip AFTER the latest clip END on the timeline
-            // (not "after the last array entry" — the array order drifts
-            // from timeline order once clips are dragged around/reordered).
-            let nextStart = 0;
-            for (const c of s.timeline.clips) {
-              const end = c.start + (c.trim.to - c.trim.from);
-              if (end > nextStart) nextStart = end;
-            }
-            const placed: TimelineClip = { ...clip, start: nextStart };
-            return {
-              timeline: { ...s.timeline, clips: [...s.timeline.clips, placed] },
-              selectedClipId: placed.id,
-              selectedAudioClipId: null,
-              selectedTextClipId: null,
-            };
+          // Place the new clip AFTER the latest clip END on the timeline
+          // (not "after the last array entry" — the array order drifts
+          // from timeline order once clips are dragged around/reordered).
+          const { timeline } = get();
+          let nextStart = 0;
+          for (const c of timeline.clips) {
+            const end = c.start + (c.trim.to - c.trim.from);
+            if (end > nextStart) nextStart = end;
+          }
+          const placed: TimelineClip = { ...clip, start: nextStart };
+          set({
+            timeline: { ...timeline, clips: [...timeline.clips, placed] },
+            selectedClipId: placed.id,
+            selectedAudioClipId: null,
+            selectedTextClipId: null,
           });
+          return placed.id;
         },
 
-        appendClipAt: (asset, startSec) => {
+        appendClipAt: (asset, startSec, patch) => {
           recordHistory();
-          const base = makeClipFromAsset(asset);
+          // `patch` lets one caller (the agent bridge) set trim etc. in the
+          // same undo step instead of mutating the clip again afterwards.
+          const base = { ...makeClipFromAsset(asset), ...patch };
           const id = base.id;
           set((s) => ({
             timeline: {
@@ -517,9 +564,9 @@ export const useTimelineStore = create<TimelineStore>()(
           return id;
         },
 
-        appendAudioClipAt: (asset, startSec) => {
+        appendAudioClipAt: (asset, startSec, patch) => {
           recordHistory();
-          const base = makeAudioClipFromAsset(asset);
+          const base = { ...makeAudioClipFromAsset(asset), ...patch };
           const id = base.id;
           set((s) => ({
             timeline: {
@@ -744,18 +791,57 @@ export const useTimelineStore = create<TimelineStore>()(
           recordHistory();
           set((s) => ({ timeline: { ...s.timeline, width: w, height: h } }));
         },
+        updateTimelineSettings: (patch) => {
+          recordHistory();
+          set((s) => {
+            const next = { ...s.timeline };
+            if (typeof patch.width === "number" && Number.isFinite(patch.width)) {
+              next.width = Math.round(clamp(patch.width, 16, 7680));
+            }
+            if (typeof patch.height === "number" && Number.isFinite(patch.height)) {
+              next.height = Math.round(clamp(patch.height, 16, 4320));
+            }
+            if (typeof patch.fps === "number" && Number.isFinite(patch.fps)) {
+              next.fps = Math.round(clamp(patch.fps, 1, 120));
+            }
+            if (typeof patch.backgroundColor === "string") {
+              next.backgroundColor = patch.backgroundColor;
+            }
+            return { timeline: next };
+          });
+        },
 
         // ---------- History ----------
         recordHistory,
+        // Arm a gesture: the snapshot is taken lazily, and only if the gesture
+        // actually changes something. Nested calls are reference-counted so a
+        // child handler that also arms the same drag cannot split the step.
         beginInteraction: () => {
           const s = get();
+          if (s._interactionDepth > 0) {
+            set({ _interactionDepth: s._interactionDepth + 1 });
+            return;
+          }
           set({
-            past: pushPast(s.past, { timeline: s.timeline, assets: s.assets }),
-            future: [],
+            _interactionDepth: 1,
+            _interactionSnapshot: {
+              timeline: s.timeline,
+              assets: s.assets,
+            },
+          });
+        },
+        endInteraction: () => {
+          const s = get();
+          const depth = Math.max(0, s._interactionDepth - 1);
+          set({
+            _interactionDepth: depth,
+            _interactionSnapshot:
+              depth === 0 ? null : s._interactionSnapshot,
+            // Debounce the mutations that follow the gesture (e.g. the
+            // duration probe right after a drop) into the same undo step.
             _lastHistoryAt: Date.now(),
           });
         },
-        endInteraction: () => stamp(),
 
         undo: () => {
           const { past, timeline, assets, selectedClipId, selectedAudioClipId, selectedTextClipId } = get();
@@ -785,6 +871,8 @@ export const useTimelineStore = create<TimelineStore>()(
             selectedAudioClipId: restoreAudio,
             selectedTextClipId: restoreText,
             _lastHistoryAt: 0,
+            _interactionDepth: 0,
+            _interactionSnapshot: null,
           });
         },
         redo: () => {
@@ -797,6 +885,8 @@ export const useTimelineStore = create<TimelineStore>()(
             past: [...get().past, { timeline, assets }],
             future: future.slice(1),
             _lastHistoryAt: 0,
+            _interactionDepth: 0,
+            _interactionSnapshot: null,
           });
         },
         canUndo: () => get().past.length > 0,
@@ -814,6 +904,8 @@ export const useTimelineStore = create<TimelineStore>()(
             isPlaying: false,
             currentFrame: 0,
             _lastHistoryAt: Date.now(),
+            _interactionDepth: 0,
+            _interactionSnapshot: null,
           });
         },
 
@@ -900,6 +992,8 @@ export const useTimelineStore = create<TimelineStore>()(
             past: [],
             future: [],
             _lastHistoryAt: 0,
+            _interactionDepth: 0,
+            _interactionSnapshot: null,
           });
           return { ok: true };
         },
